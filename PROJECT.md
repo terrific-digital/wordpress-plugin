@@ -10,7 +10,7 @@ new landing page "just works" for leads + analytics.
 > files, or credentials. Keep them in `PROJECT.local.md`** (gitignored — verify with
 > `git check-ignore PROJECT.local.md` before committing).
 
-**Current version:** 2.52.0
+**Current version:** 2.52.1
 
 ---
 
@@ -273,6 +273,13 @@ incl. `faq_item_click`) carries **`event_origin: "td_wp_plugin"`** (added by a `
 // No submit timeout on purpose: the server may still store the lead and send the webhook after the browser
 //   gives up, so it would report accepted leads as failed, and the retry would send the webhook twice.
 ```
+**Before a submit or step ping is sent** (2.52.1), form.js waits for a fresh nonce (`tf_nonce`) and the
+reCAPTCHA token, at most `TOKEN_WAIT` (15 s) for both together. Then it goes on with the nonce baked into
+the page / an empty reCAPTCHA token; a late answer is ignored. If the baked nonce is stale, the server's 403
+gives the usual message and `form_error`. With reCAPTCHA on, an empty token is stored flagged `spam`, no
+webhook fires and the browser gets a success answer (`submission_id` 0), so `form_submission` still fires.
+A step ping that is still waiting when a newer ping or the final submit has gone out is dropped: the server
+updates the row by token, so an older ping would turn a completed row back into a partial one.
 
 **Webhook payload** (POSTed JSON):
 ```jsonc
