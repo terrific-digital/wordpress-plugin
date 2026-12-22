@@ -1,13 +1,27 @@
 name: Release
 
-# Triggered when a vX.Y.Z tag is pushed. Builds a clean terrific-digital.zip
-# (proper folder root, excludes dev/SCM files) and attaches it to a GitHub
-# release. The plugin's update checker (PUC) on each WordPress site reads
-# that ZIP as the update artifact.
+# MERGING A NEW VERSION NUMBER TO main RELEASES IT TO EVERY SITE.
+#
+# On a push to main: if the plugin version is new and higher than every
+# published release, builds a clean terrific-digital.zip (proper folder root,
+# excludes dev/SCM files) and creates the vX.Y.Z tag + GitHub release at that
+# commit. If the version is already tagged or released, does nothing.
+# On a manually pushed vX.Y.Z tag: builds and releases that tag.
+#
+# The plugin's update checker (PUC) on each WordPress site reads that ZIP as
+# the update artifact.
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+
+# One release run at a time. If a waiting run is replaced by a newer one, the
+# newer commit still carries the version, so it is released from there.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -15,10 +29,52 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Check out the tag
+      - name: Check out the pushed commit
         uses: actions/checkout@v4
 
+      - name: Decide whether main carries a new version
+        id: decide
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CONSTANT=$(sed -nE "s/^define\( 'TD_VERSION', '([^']*)'.*/\1/p" terrific-digital.php)
+          HEADER=$(sed -nE 's/^ \* Version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' terrific-digital.php)
+          echo "TD_VERSION: $CONSTANT"
+          echo "header:     $HEADER"
+          if [ "$CONSTANT" != "$HEADER" ]; then
+            echo "::error::TD_VERSION '$CONSTANT' and the plugin header Version '$HEADER' differ in terrific-digital.php"
+            exit 1
+          fi
+          if ! [[ "$CONSTANT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not read one X.Y.Z version from terrific-digital.php (got '$CONSTANT')"
+            exit 1
+          fi
+          TAG="v$CONSTANT"
+
+          # Plain assignments: if either lookup fails, the step fails and nothing is released.
+          TAG_REF=$(git ls-remote --tags origin "refs/tags/$TAG")
+          RELEASES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')
+          if [ -n "$TAG_REF" ] || grep -qxF "$TAG" <<< "$RELEASES"; then
+            echo "::notice::$TAG already exists - nothing to release."
+            exit 0
+          fi
+
+          HIGHEST=$(sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<< "$RELEASES" | sort -V | tail -n 1)
+          echo "highest release: $HIGHEST"
+          if [ -z "$HIGHEST" ]; then
+            echo "::error::Found no published release to compare with - refusing to release."
+            exit 1
+          fi
+          if [ "$(printf '%s\n' "$HIGHEST" "$CONSTANT" | sort -V | tail -n 1)" != "$CONSTANT" ]; then
+            echo "::error::$CONSTANT is lower than the latest release $HIGHEST - refusing to release."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - name: Verify the tag matches TD_VERSION in the plugin
+        if: github.ref_type == 'tag'
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           FILE_VERSION=$(grep -E "define\( 'TD_VERSION', '" terrific-digital.php | sed -E "s/.*'([0-9.]+)'.*/\1/")
@@ -30,6 +86,7 @@ jobs:
           fi
 
       - name: Build terrific-digital.zip
+        if: github.ref_type == 'tag' || steps.decide.outputs.tag != ''
         run: |
           # Stage the plugin under a top-level 'terrific-digital/' folder so the ZIP
           # extracts to wp-content/plugins/terrific-digital/ on each site.
@@ -47,7 +104,21 @@ jobs:
           ( cd "$STAGE" && zip -rq "$GITHUB_WORKSPACE/terrific-digital.zip" terrific-digital )
           unzip -l terrific-digital.zip | head -20
 
-      - name: Create the GitHub release
+      - name: Create the tag and GitHub release at the pushed commit
+        if: steps.decide.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          gh release create "$TAG" \
+            terrific-digital.zip \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --latest \
+            --generate-notes
+
+      - name: Create the GitHub release for a pushed tag
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
