@@ -10,7 +10,7 @@ new landing page "just works" for leads + analytics.
 > files, or credentials. Keep them in `PROJECT.local.md`** (gitignored — verify with
 > `git check-ignore PROJECT.local.md` before committing).
 
-**Current version:** 2.38.2
+**Current version:** 2.52.0
 
 ---
 
@@ -242,7 +242,8 @@ its `dbDelta` when ≠ `TF_VERSION`.
 `upd` (when User-Provided Data changes; pushed *before* the step/submit events), `form_step` on
 each Next (intermediate steps only — the final step is the `form_submission`),
 `form_submission` on submit, then the form's **intent as its own event** (e.g. `generate_lead`)
-immediately after `form_submission`. **Every** dataLayer event the plugin pushes (form.js + faq.js,
+immediately after `form_submission`. A failed final submit pushes `form_error` instead (once per
+failed attempt). **Every** dataLayer event the plugin pushes (form.js + faq.js,
 incl. `faq_item_click`) carries **`event_origin: "td_wp_plugin"`** (added by a `tdPush()` wrapper,
 2.36.0). Every front-end page also gets
 `window.dataLayer = window.dataLayer || [];` printed early in `<head>` (wp_head priority 1):
@@ -257,6 +258,18 @@ incl. `faq_item_click`) carries **`event_origin: "td_wp_plugin"`** (added by a `
 // form_started: fired once on first field interaction (no form_step/form_fields).
 // form_step: each Next on a multi-step form (intermediate steps; the final step is form_submission).
 // <intent>: the form's intent param (e.g. generate_lead) pushed as its own event right after form_submission.
+```
+```js
+{ event:'form_error', event_id:'tfe_…', form_id, form_name, form_type:'Terrific Form', form_intent?,
+  error_code:'502', event_origin:'td_wp_plugin' }
+// Once per failed final-submit attempt; event_id is unique per push. No form_fields, error text or URL.
+// error_code (always a string): the HTTP status of the tf_submit request ('502', '403', …);
+//   '200' = a 200 whose body isn't success:true or isn't JSON; 'network' = the request got no response.
+// Not pushed for: validation errors, failed tf_step pings, an exception thrown after the server accepted
+//   the lead, or bot-gated submits (the server answers those with success).
+// Independent of form_submission: a form that fired it on an earlier step can still push form_error.
+// No submit timeout on purpose: the server may still store the lead and send the webhook after the browser
+//   gives up, so it would report accepted leads as failed, and the retry would send the webhook twice.
 ```
 
 **Webhook payload** (POSTed JSON):

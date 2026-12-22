@@ -411,6 +411,23 @@
 		form.__tfSubFired = true;
 	}
 
+	// Fire `form_error` when a final submit fails, once per failed attempt. `code` is the
+	// HTTP status of the submit request, or 'network' when no response arrived. Carries no
+	// field values, error text or URL. event_id is unique per push.
+	function pushError(form, code) {
+		var ev = {
+			event: 'form_error',
+			event_id: 'tfe_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12),
+			form_id: form.getAttribute('data-form-id'),
+			form_name: form.getAttribute('data-form-name'),
+			form_type: 'Terrific Form'
+		};
+		var intent = form.getAttribute('data-form-intent');
+		if (intent) { ev.form_intent = intent; }
+		ev.error_code = String(code);
+		tdPush(ev);
+	}
+
 	// Fired on every Next of a multi-step form: stores/updates the partial
 	// submission server-side (so abandoned forms are still captured).
 	function sendStep(form, stepNum) {
@@ -558,8 +575,11 @@
 			body.append('platform', (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
 			body.append('language', navigator.language || '');
 
-			function fail() {
+			function fail(code) {
 				if (btn) { btn.disabled = false; btn.classList.remove('tf-loading'); }
+				// Never report an accepted lead as failed: the .catch below also sees exceptions
+				// thrown after success. A throwing dataLayer must not swallow the message either.
+				if (!form.__tfAccepted) { try { pushError(form, code); } catch (e) {} }
 				alert(t('submit_error', 'Something went wrong. Please try again.'));
 			}
 
@@ -574,12 +594,13 @@
 						// both r.ok and the parsed body so a failure can't sail into the
 						// success path — the old code rendered -1 as a thank-you and lost the lead.
 						return r.json().then(
-							function (j) { return { ok: r.ok, res: j }; },
-							function () { return { ok: false, res: null }; }
+							function (j) { return { ok: r.ok, status: r.status, res: j }; },
+							function () { return { ok: false, status: r.status, res: null }; }
 						);
 					})
 					.then(function (wrap) {
-						if (!wrap.ok || !wrap.res || wrap.res.success !== true) { fail(); return; }
+						if (!wrap.ok || !wrap.res || wrap.res.success !== true) { fail(wrap.status); return; }
+						form.__tfAccepted = true;
 						var res = wrap.res;
 						// Skip the dataLayer pushes if a configured non-last step already fired
 						// them via maybeFireEarlySubmission — the server-side submit itself still
@@ -609,7 +630,7 @@
 						var ty = form.querySelector('.tf-thankyou');
 						if (ty) { ty.hidden = false; }
 					})
-					.catch(fail);
+					.catch(function () { fail('network'); });
 			});
 		});
 	}
