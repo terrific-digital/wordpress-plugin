@@ -40,14 +40,18 @@ limit; nothing else depends on it.
 
 ## Cutting a release (for maintainers)
 
-1. Bump `TD_VERSION` in `terrific-digital.php` and commit.
-2. Tag and push:
-   ```bash
-   git tag v2.50.0
-   git push origin main --tags
-   ```
-3. The `release.yml` workflow builds `terrific-digital.zip` and attaches it
-   to a GitHub release. Every site sees the update within hours.
+**Merging a new version number to `main` releases it to every site.** There is
+no later step to stop it, so merge a version bump only after an explicit release
+approval. Every other change merges without a bump and ships with the next
+approved version.
 
-The workflow verifies that the tag matches `TD_VERSION` — if they disagree
-the release fails, so you can't ship a mismatched version by accident.
+1. In one PR, set the same new `X.Y.Z` version, higher than the latest release,
+   in the plugin header `Version:` and in `TD_VERSION` (both in
+   `terrific-digital.php`), and in **Current version** in `PROJECT.md`.
+2. Once the release is approved, merge the PR. Nobody pushes tags by hand.
+3. The `release.yml` workflow builds `terrific-digital.zip` and creates the
+   `vX.Y.Z` tag and the GitHub release. Every site sees the update within hours.
+
+If the header and `TD_VERSION` differ, or the version was never released and is
+lower than the latest release, the run fails and nothing is released. If the
+version is already tagged or released, the run ends green and does nothing.
