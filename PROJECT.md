@@ -25,7 +25,9 @@ Server, SSH and admin details: `PROJECT.local.md` (local only, never commit).
 
 > ⚠️ Earlier the version string in `terrific-digital.php` drifted (stuck at 2.6.0) because
 > `sed` version‑bumps silently failed to match. `TD_VERSION` is the asset cache‑buster
-> (`?ver=`), so **always bump it on every change** or returning visitors get stale JS/CSS.
+> (`?ver=`), so every release needs a new number or returning visitors get stale JS/CSS.
+> **Merging a new version number to `main` releases it to every site** - see
+> [Releasing](#releasing-merging-a-new-version-to-main-is-the-release) before you bump.
 
 ---
 
@@ -486,7 +488,8 @@ CSS (e.g. `tbl-v3-native.css` had `.cta-section .tf-admin-edit{display:none}`) c
 - **`wp_slash(wp_json_encode(...))`** when storing JSON in **post meta** — `update_post_meta`
   internally `wp_unslash`es and would mangle `\uXXXX` (e.g. `…` → `u2026`). `$wpdb->insert/update`
   do **not** need it (they escape).
-- **Bump `TD_VERSION`** on every change (asset cache-buster). After deploy: `wp breeze purge --cache=all`.
+- **`TD_VERSION`** is the asset cache-buster **and the release trigger**: bump it only in a change whose
+  release to all sites is explicitly approved (see section 7, Releasing). After deploy: `wp breeze purge --cache=all`.
 - **Geo:** `tf_geo_lookup()` uses ipwho.is over HTTPS, transient-cached per IP (1 week), honours a
   `CF-IPCountry` header if present, skips private IPs. Runs on every submission + the tf_geo endpoint.
 - **Cookies:** `tf_collect_cookies()` returns all request cookies **except** `wordpress_*`, `wp-*`,
@@ -519,6 +522,32 @@ CSS (e.g. `tbl-v3-native.css` had `.cta-section .tf-admin-edit{display:none}`) c
 
 ## 7. Deploy & test workflow
 
+### Releasing: merging a new version to `main` IS the release
+
+`.github/workflows/release.yml` runs on every push to `main`. When the version is new, it builds
+`terrific-digital.zip` and creates the `vX.Y.Z` tag and the GitHub release at that commit. Every site
+then sees the update, and sites with auto-update on install it. There is no later step to stop it, and
+nobody pushes tags by hand.
+
+- **A version bump is merged only after an explicit release approval** for that version.
+- **Every other change merges without a bump.** Nothing is released; the change ships with the next
+  approved version, so that approval covers everything merged since the last release.
+- A bump changes three places in one PR: the header `Version:` and `TD_VERSION` in
+  `terrific-digital.php` (the run fails if they differ), and **Current version** in this file.
+- Use `X.Y.Z`, higher than the latest release.
+
+| Version on `main` | Result |
+|---|---|
+| New and higher than every release | Tag + release created |
+| Tag or release already exists (no bump, or a revert) | Green, nothing released |
+| Never released, but lower than the latest release | Run fails, nothing released |
+| Header and `TD_VERSION` differ, or not `X.Y.Z` | Run fails, nothing released |
+
+**Undoing a bad release:** reverting to the old number releases nothing. Merge the fix (or the revert)
+with a new, higher version.
+
+### Deploy to one server by hand, and test
+
 **Deploy** (from the canonical source) — **scp straight to the destination path** (via the
 `applications` symlink). Don't scp to a relative `~/tmp.x`: the SFTP login is chrooted to a
 different root than the interactive shell, so a relative upload lands somewhere the `ssh` session
@@ -535,7 +564,7 @@ ssh -i "$TD_SSH_KEY" "$TD_SSH" "php -l ~/$D/<relpath>; cd ~/$TD_WP_PATH && wp br
 - `php` is **not** installed locally — lint on the server with `php -l`. `node --check` lints JS locally.
 - DB ops / inspection: `wp eval` / `wp eval-file` (heredoc with a **quoted** `<<"PHP"` delimiter to
   avoid shell expansion; inside it use plain PHP — don't backslash-escape `$` or quotes).
-- On schema change, bump `TD_VERSION` so `maybe_create_table()` re-runs dbDelta.
+- On schema change, the release needs a new `TD_VERSION` so `maybe_create_table()` re-runs dbDelta.
 - **Block-editor scripts must be registered on `init`** (not `wp_enqueue_scripts`, which is front-end
   only) so the handle exists in the admin block editor — see `TD_FAQ::register()` / `TF_Block`.
 
