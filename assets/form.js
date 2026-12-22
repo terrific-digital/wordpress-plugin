@@ -56,21 +56,32 @@
 		return (i18n && i18n[key]) || fallback;
 	}
 
+	// Longest wait (ms) for the pre-submit tokens. On timeout the caller goes on with the
+	// fallback; an answer that arrives later is ignored. The tf_submit request itself has no
+	// limit on purpose (the server may still store the lead after the browser gives up).
+	var TOKEN_WAIT = 15000;
+	function withLimit(promise, fallback) {
+		return Promise.race([promise, new Promise(function (resolve) {
+			setTimeout(function () { resolve(fallback); }, TOKEN_WAIT);
+		})]);
+	}
+
 	// Fetch a live submit nonce from the cache-safe tf_nonce endpoint. The nonce baked
 	// into cached page HTML expires after 12–24h; trusting it 403s every submission on
-	// a stale cache. Falls back to the baked nonce if the endpoint is unreachable.
+	// a stale cache. Falls back to the baked nonce if the endpoint is unreachable or too slow.
+	// no-store: otherwise the browser queues a retry's request behind an earlier one that hangs.
 	function freshNonce() {
 		if (!window.TF_FORM || !window.TF_FORM.ajax) { return Promise.resolve(''); }
-		return fetch(window.TF_FORM.ajax + '?action=tf_nonce', { credentials: 'same-origin' })
+		return withLimit(fetch(window.TF_FORM.ajax + '?action=tf_nonce', { credentials: 'same-origin', cache: 'no-store' })
 			.then(function (r) { return r.json(); })
 			.then(function (res) { return (res && res.data && res.data.nonce) || window.TF_FORM.nonce; })
-			.catch(function () { return window.TF_FORM.nonce; });
+			.catch(function () { return window.TF_FORM.nonce; }), window.TF_FORM.nonce);
 	}
 
 	// Resolve a Google reCAPTCHA v3 token for the given action (empty string when
-	// reCAPTCHA isn't enabled or grecaptcha failed to load — the server then decides).
+	// reCAPTCHA isn't enabled, or grecaptcha failed to load or to answer — the server then decides).
 	function recaptchaToken(action) {
-		return new Promise(function (resolve) {
+		return withLimit(new Promise(function (resolve) {
 			var rc = window.TF_FORM && window.TF_FORM.recaptcha;
 			if (!rc || !rc.site_key || !window.grecaptcha || !window.grecaptcha.execute) { resolve(''); return; }
 			try {
@@ -81,7 +92,7 @@
 					);
 				});
 			} catch (e) { resolve(''); }
-		});
+		}), '');
 	}
 
 	// The td_session_data object (JSON string) from the "Store Session Data" feature,
@@ -428,10 +439,15 @@
 		tdPush(ev);
 	}
 
+	// Order of the step pings and the final submit of one form. Each takes a number on click and
+	// marks it when sent, so a ping held up by a slow token can tell that a newer request went first.
+	function nextSeq(form) { return (form.__tfSeq = (form.__tfSeq || 0) + 1); }
+
 	// Fired on every Next of a multi-step form: stores/updates the partial
 	// submission server-side (so abandoned forms are still captured).
 	function sendStep(form, stepNum) {
 		if (form.getAttribute('data-multistep') !== '1') { return; }
+		var seq = nextSeq(form);
 		var body = new URLSearchParams();
 		body.append('action', 'tf_step');
 		body.append('post_id', form.getAttribute('data-post-id'));
@@ -448,6 +464,9 @@
 		// Fresh cache-safe nonce here too — partial-step pings would otherwise 403 on a
 		// stale cache exactly like the final submit did.
 		Promise.all([recaptchaToken('step'), freshNonce()]).then(function (parts) {
+			// Too late: the server would overwrite the newer (or completed) row with this older data.
+			if (form.__tfSentSeq > seq) { return; }
+			form.__tfSentSeq = seq;
 			var tok = parts[0];
 			body.append('nonce', parts[1] || window.TF_FORM.nonce);
 			if (tok) { body.append('recaptcha_token', tok); }
@@ -559,6 +578,7 @@
 				var totalSteps = parseInt(form.getAttribute('data-total-steps'), 10) || 0;
 				if (totalSteps > 0) { pushStep(form, totalSteps); }
 			}
+			var seq = nextSeq(form);
 			var btn = form.querySelector('.tf-submit');
 			if (btn) { btn.disabled = true; btn.classList.add('tf-loading'); }
 
@@ -585,6 +605,7 @@
 
 			// Resolve reCAPTCHA token + a fresh (cache-safe) nonce in parallel.
 			Promise.all([recaptchaToken('submit'), freshNonce()]).then(function (parts) {
+				form.__tfSentSeq = seq;
 				var tok = parts[0];
 				body.append('nonce', parts[1] || window.TF_FORM.nonce);
 				if (tok) { body.append('recaptcha_token', tok); }
@@ -631,7 +652,7 @@
 						if (ty) { ty.hidden = false; }
 					})
 					.catch(function () { fail('network'); });
-			});
+			}).catch(function () { fail('network'); }); // nothing was sent (e.g. TF_FORM is missing)
 		});
 	}
 
