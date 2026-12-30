@@ -48,12 +48,54 @@
 		return h ? h.value : '';
 	}
 
-	// A localizable string with an English fallback. Strings come from
-	// window.TF_FORM.i18n (wp_localize_script), so Hebrew/other LPs can translate
-	// without page-level MutationObserver hacks.
-	function t(key, fallback) {
+	// Every failure message a visitor can see on Next / submit. {n} is a number.
+	var MESSAGES = {
+		en: {
+			submit_error: 'Something went wrong. Please try again.',
+			select_option: 'Please select an option.',
+			required: 'This field is required.',
+			email: 'Enter a valid email address.',
+			work_email: 'Please enter your work email address.',
+			min_length: 'Must be at least {n} characters.',
+			max_length: 'Must be at most {n} characters.',
+			min_value: 'Must be {n} or more.',
+			max_value: 'Must be {n} or less.',
+			later_date: 'Please choose a later date.',
+			earlier_date: 'Please choose an earlier date.'
+		},
+		he: {
+			submit_error: 'משהו השתבש. נא לנסות שוב.',
+			select_option: 'יש לבחור אפשרות.',
+			required: 'שדה חובה.',
+			email: 'יש להזין כתובת אימייל תקינה.',
+			work_email: 'יש להזין כתובת אימייל עסקית.',
+			min_length: 'יש להזין לפחות {n} תווים.',
+			max_length: 'אפשר להזין עד {n} תווים.',
+			min_value: 'הערך המינימלי הוא {n}.',
+			max_value: 'הערך המקסימלי הוא {n}.',
+			later_date: 'יש לבחור תאריך מאוחר יותר.',
+			earlier_date: 'יש לבחור תאריך מוקדם יותר.'
+		}
+	};
+
+	// Is the page around `el` in Hebrew? The nearest lang attribute decides (normally <html lang>);
+	// without one, the site language does. A right-to-left form with Hebrew text also counts, for
+	// Hebrew landing pages on an English WordPress that still declare lang="en-US".
+	function isHebrew(el) {
+		var holder = el.closest('[lang]');
+		var lang = (holder && holder.getAttribute('lang')) || (window.TF_FORM && window.TF_FORM.locale) || '';
+		if (/^(he|iw)([-_]|$)/i.test(lang)) { return true; }
+		var form = el.closest('.tf-form') || el;
+		return getComputedStyle(form).direction === 'rtl' && /[\u05D0-\u05EA]/.test(form.textContent);
+	}
+
+	// Visitor-facing message for `el`. A text the site set itself (window.TF_FORM.i18n: the
+	// 'terrific_forms/i18n' filter or a WordPress translation) wins over the built-in ones.
+	function t(el, key, n) {
 		var i18n = window.TF_FORM && window.TF_FORM.i18n;
-		return (i18n && i18n[key]) || fallback;
+		var own = i18n && i18n[key];
+		var msg = (own && own !== MESSAGES.en[key]) ? own : MESSAGES[isHebrew(el) ? 'he' : 'en'][key];
+		return n === undefined ? msg : msg.replace('{n}', n);
 	}
 
 	// Longest wait (ms) for the pre-submit tokens. On timeout the caller goes on with the
@@ -76,6 +118,19 @@
 			.then(function (r) { return r.json(); })
 			.then(function (res) { return (res && res.data && res.data.nonce) || window.TF_FORM.nonce; })
 			.catch(function () { return window.TF_FORM.nonce; }), window.TF_FORM.nonce);
+	}
+
+	// A new nonce for the one retry after the server rejected `rejected`. Resolves to '' when none
+	// arrives in time or the server hands out the rejected one again: resending would fail the same
+	// way. The extra parameter gets past a cache that stored the first answer.
+	function retryNonce(rejected) {
+		return withLimit(fetch(window.TF_FORM.ajax + '?action=tf_nonce&retry=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' })
+			.then(function (r) { return r.json(); })
+			.then(function (res) {
+				var nonce = (res && res.data && res.data.nonce) || '';
+				return nonce === rejected ? '' : nonce;
+			})
+			.catch(function () { return ''; }), '');
 	}
 
 	// Resolve a Google reCAPTCHA v3 token for the given action (empty string when
@@ -278,7 +333,7 @@
 		var ok = true;
 		// Required radio/checkbox groups.
 		stepEl.querySelectorAll('.tf-options[data-required="1"]').forEach(function (g) {
-			if (setError(g, g.querySelectorAll('input:checked').length === 0 ? 'Please select an option.' : '')) { ok = false; }
+			if (setError(g, g.querySelectorAll('input:checked').length === 0 ? t(g, 'select_option') : '')) { ok = false; }
 		});
 		// Inputs / selects / textareas.
 		stepEl.querySelectorAll('[data-key]').forEach(function (el) {
@@ -288,25 +343,25 @@
 			var req = el.getAttribute('data-required') === '1';
 			var msg = '';
 			if (req && !has) {
-				msg = 'This field is required.';
+				msg = t(el, 'required');
 			} else if (has) {
-				if (el.type === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) { msg = 'Enter a valid email address.'; }
-					else if (el.type === 'email' && el.getAttribute('data-block-free') === '1' && isFreeEmail(raw)) { msg = 'Please enter your work email address.'; }
+				if (el.type === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) { msg = t(el, 'email'); }
+					else if (el.type === 'email' && el.getAttribute('data-block-free') === '1' && isFreeEmail(raw)) { msg = t(el, 'work_email'); }
 				var minl = parseInt(el.getAttribute('data-minlength'), 10);
 				var maxl = parseInt(el.getAttribute('data-maxlength'), 10);
-				if (!msg && minl && raw.length < minl) { msg = 'Must be at least ' + minl + ' characters.'; }
-				if (!msg && maxl && raw.length > maxl) { msg = 'Must be at most ' + maxl + ' characters.'; }
+				if (!msg && minl && raw.length < minl) { msg = t(el, 'min_length', minl); }
+				if (!msg && maxl && raw.length > maxl) { msg = t(el, 'max_length', maxl); }
 				if (!msg && el.type === 'number' && raw !== '') {
 					var n = parseFloat(raw);
 					var mn = el.getAttribute('data-min');
 					var mx = el.getAttribute('data-max');
-					if (mn !== null && mn !== '' && n < parseFloat(mn)) { msg = 'Must be ' + mn + ' or more.'; }
-					if (!msg && mx !== null && mx !== '' && n > parseFloat(mx)) { msg = 'Must be ' + mx + ' or less.'; }
+					if (mn !== null && mn !== '' && n < parseFloat(mn)) { msg = t(el, 'min_value', mn); }
+					if (!msg && mx !== null && mx !== '' && n > parseFloat(mx)) { msg = t(el, 'max_value', mx); }
 				}
 				// Date bounds (min/max set on init from days-from-today; ISO strings compare lexicographically).
 				if (!msg && el.type === 'date' && raw) {
-					if (el.min && raw < el.min) { msg = 'Please choose a later date.'; }
-					else if (el.max && raw > el.max) { msg = 'Please choose an earlier date.'; }
+					if (el.min && raw < el.min) { msg = t(el, 'later_date'); }
+					else if (el.max && raw > el.max) { msg = t(el, 'earlier_date'); }
 				}
 			}
 			if (setError(el, msg)) { ok = false; }
@@ -465,7 +520,7 @@
 		// stale cache exactly like the final submit did.
 		Promise.all([recaptchaToken('step'), freshNonce()]).then(function (parts) {
 			// Too late: the server would overwrite the newer (or completed) row with this older data.
-			if (form.__tfSentSeq > seq) { return; }
+			if (form.__tfAccepted || form.__tfSentSeq > seq) { return; }
 			form.__tfSentSeq = seq;
 			var tok = parts[0];
 			body.append('nonce', parts[1] || window.TF_FORM.nonce);
@@ -600,24 +655,41 @@
 				// Never report an accepted lead as failed: the .catch below also sees exceptions
 				// thrown after success. A throwing dataLayer must not swallow the message either.
 				if (!form.__tfAccepted) { try { pushError(form, code); } catch (e) {} }
-				alert(t('submit_error', 'Something went wrong. Please try again.'));
+				alert(t(form, 'submit_error'));
 			}
 
 			// Resolve reCAPTCHA token + a fresh (cache-safe) nonce in parallel.
 			Promise.all([recaptchaToken('submit'), freshNonce()]).then(function (parts) {
 				form.__tfSentSeq = seq;
 				var tok = parts[0];
-				body.append('nonce', parts[1] || window.TF_FORM.nonce);
-				if (tok) { body.append('recaptcha_token', tok); }
-				fetch(window.TF_FORM.ajax, { method: 'POST', body: body, credentials: 'same-origin' })
-					.then(function (r) {
-						// A rejected nonce returns "-1" (valid JSON!) with HTTP 403. Capture
-						// both r.ok and the parsed body so a failure can't sail into the
-						// success path — the old code rendered -1 as a thank-you and lost the lead.
-						return r.json().then(
-							function (j) { return { ok: r.ok, status: r.status, res: j }; },
-							function () { return { ok: false, status: r.status, res: null }; }
-						);
+				var nonce = parts[1] || window.TF_FORM.nonce;
+				function send() {
+					body.set('nonce', nonce);
+					if (tok) { body.set('recaptcha_token', tok); }
+					return fetch(window.TF_FORM.ajax, { method: 'POST', body: body, credentials: 'same-origin' })
+						.then(function (r) {
+							// A rejected nonce returns "-1" (valid JSON!) with HTTP 403. Capture
+							// both r.ok and the parsed body so a failure can't sail into the
+							// success path — the old code rendered -1 as a thank-you and lost the lead.
+							return r.json().then(
+								function (j) { return { ok: r.ok, status: r.status, res: j }; },
+								function () { return { ok: false, status: r.status, res: null }; }
+							);
+						});
+				}
+				send()
+					.then(function (wrap) {
+						// 403 with the body "-1" is WordPress's own answer to a bad nonce, given before
+						// the lead is read, so nothing was stored: get a new nonce and resend, once.
+						// Any other failure (a firewall's 403, 5xx, no response) is never resent.
+						if (wrap.status !== 403 || wrap.res !== -1) { return wrap; }
+						return Promise.all([recaptchaToken('submit'), retryNonce(nonce)]).then(function (again) {
+							if (!again[1]) { return wrap; }
+							tok = again[0] || tok;
+							nonce = again[1];
+							form.__tfSentSeq = nextSeq(form); // pings still waiting are older than this resend
+							return send();
+						});
 					})
 					.then(function (wrap) {
 						if (!wrap.ok || !wrap.res || wrap.res.success !== true) { fail(wrap.status); return; }

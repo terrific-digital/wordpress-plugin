@@ -64,8 +64,10 @@ class TF_Render {
 			'nonce'     => wp_create_nonce( 'tf_submit' ),
 			'upd'       => TD_Upd::config(), // User-Provided Data capture (front-end identity object)
 			'recaptcha' => tf_recaptcha_enabled() ? array( 'site_key' => tf_recaptcha_site_key() ) : null,
-			// Front-end strings — translatable via the 'terrific_forms/i18n' filter or WP's
-			// i18n (so Hebrew/other LPs don't have to patch text with a MutationObserver).
+			'locale'    => get_locale(), // message language when the page has no lang attribute
+			// Front-end strings. form.js has English and Hebrew built in and picks by page language;
+			// a text set here via the 'terrific_forms/i18n' filter or WP's i18n wins. The other keys
+			// the filter can add are listed in MESSAGES in form.js.
 			'i18n'      => apply_filters( 'terrific_forms/i18n', array(
 				'submit_error' => __( 'Something went wrong. Please try again.', 'terrific-digital' ),
 			) ),
