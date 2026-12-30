@@ -17,7 +17,7 @@ const plans = {};
 const html403 = '<html><body><h1>403 Forbidden</h1></body></html>';
 const CANNED = {
 	'403html': [403, 'text/html', html403], '403json': [403, 'application/json', '{"success":false,"data":{"message":"blocked"}}'],
-	'403empty': [403, 'text/html', ''], '403zero': [403, 'text/html', '0'], '200minus1': [200, 'text/html', '-1'], '400minus1': [400, 'text/html', '-1'],
+	'403empty': [403, 'text/html', ''], '403zero': [403, 'text/html', '0'], '403minus1': [403, 'text/html', '-1'], '200minus1': [200, 'text/html', '-1'], '400minus1': [400, 'text/html', '-1'],
 	'500': [500, 'text/html', 'error'], '502': [502, 'text/html', 'error'], '504': [504, 'text/html', 'error'],
 	'200html': [200, 'text/html', '<p>hi</p>'], '200fail': [200, 'application/json', '{"success":false}']
 };
