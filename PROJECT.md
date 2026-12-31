@@ -10,7 +10,7 @@ new landing page "just works" for leads + analytics.
 > files, or credentials. Keep them in `PROJECT.local.md`** (gitignored — verify with
 > `git check-ignore PROJECT.local.md` before committing).
 
-**Current version:** 2.52.1
+**Current version:** 2.52.2
 
 ---
 
@@ -275,11 +275,27 @@ incl. `faq_item_click`) carries **`event_origin: "td_wp_plugin"`** (added by a `
 ```
 **Before a submit or step ping is sent** (2.52.1), form.js waits for a fresh nonce (`tf_nonce`) and the
 reCAPTCHA token, at most `TOKEN_WAIT` (15 s) for both together. Then it goes on with the nonce baked into
-the page / an empty reCAPTCHA token; a late answer is ignored. If the baked nonce is stale, the server's 403
-gives the usual message and `form_error`. With reCAPTCHA on, an empty token is stored flagged `spam`, no
+the page / an empty reCAPTCHA token; a late answer is ignored. With reCAPTCHA on, an empty token is stored flagged `spam`, no
 webhook fires and the browser gets a success answer (`submission_id` 0), so `form_submission` still fires.
 A step ping that is still waiting when a newer ping or the final submit has gone out is dropped: the server
 updates the row by token, so an older ping would turn a completed row back into a partial one.
+
+**One automatic resend after a rejected nonce** (2.52.2). `check_ajax_referer()` is the first line of
+`TF_Submissions::handle()` and answers a bad nonce with HTTP 403 and the exact body `-1`, before the lead is
+read, so nothing was stored. Only that answer makes form.js fetch a new nonce (and reCAPTCHA token) and resend,
+once per press. It waits at most `TOKEN_WAIT` again, so a visitor waits up to 30 s for tokens in total, plus the
+server's own time for the two submits (no limit on purpose, see above). No new nonce, or the rejected one again:
+no resend, and the visitor sees the message.
+- Any other failure is never resent: another 403 (firewall, security plugin), 5xx, a timeout or no response may
+  hide a stored lead. **Keep the nonce check first in `handle()`**: the resend is only safe because of it.
+- `form_error` is pushed only when the visitor sees the message, with the code of the last answer.
+- Step pings are not resent. A ping still waiting when the resend goes out, or after acceptance, is dropped.
+
+**Failure message language** (2.52.2). form.js holds every failure message (submit error + field errors) in English
+and Hebrew (`MESSAGES`). Hebrew is used when the nearest `lang` attribute is `he`/`iw`; when there is none, when the
+site language is Hebrew; or when the form is right-to-left with Hebrew text (Hebrew LP on an English WordPress).
+Everything else gets English. A text from the `terrific_forms/i18n` filter or a WordPress translation wins over
+both; the filter accepts every key of `MESSAGES` (`{n}` = the number). There is no admin setting or per-form field.
 
 **Webhook payload** (POSTed JSON):
 ```jsonc
@@ -575,7 +591,13 @@ ssh -i "$TD_SSH_KEY" "$TD_SSH" "php -l ~/$D/<relpath>; cd ~/$TD_WP_PATH && wp br
 - **Block-editor scripts must be registered on `init`** (not `wp_enqueue_scripts`, which is front-end
   only) so the handle exists in the admin block editor — see `TD_FAQ::register()` / `TF_Block`.
 
-**Test** (headless Chrome via CDP — `/Applications/Google Chrome.app`; spawn with `--headless=new`,
+**Form submit tests** (`.github/tests/`, not in the release zip): `node .github/tests/run.js <plugin dir>`
+builds a throwaway WordPress (SQLite) with that copy of the plugin and submits real forms from headless Chromium,
+desktop and mobile, while a proxy breaks chosen requests. About 1-2 minutes; `--only=<text>` runs a part. Needs
+Playwright, PHP with pdo_sqlite, curl, unzip. Run it after every change to `form.js` or `TF_Submissions::handle()`.
+To see which cases an older version fails: `git archive v2.52.1 --prefix=old/ | tar x -C /tmp`, then pass `/tmp/old`.
+
+**Test on a live site** (headless Chrome via CDP — `/Applications/Google Chrome.app`; spawn with `--headless=new`,
 an isolated `--user-data-dir`, a unique `--remote-debugging-port`; drive over the WebSocket):
 - Admin tests: log in at `/wp-login.php`, then `Page.navigate` to the screen. **Credential-safety:**
   the auto-mode classifier blocks writing the WP password into a file or command line. Pass it via an
